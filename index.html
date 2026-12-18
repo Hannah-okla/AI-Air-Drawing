@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AI Air Drawing</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #1e231c;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #video {
+      display: none;
+    }
+    #canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .floral-panel {
+      background: rgba(30, 35, 28, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(247, 235, 217, 0.35);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    }
+    .start-overlay {
+      background: linear-gradient(135deg, rgba(158, 66, 89, 0.85), rgba(30, 35, 28, 0.92)),
+                  radial-gradient(circle at top right, rgba(244, 205, 212, 0.35), transparent 60%);
+    }
+    .color-btn {
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .color-btn.active {
+      transform: scale(1.2);
+      box-shadow: 0 0 0 3px #f7ebd9;
+    }
+  </style>
+</head>
+<body>
+  <video id="video" playsinline></video>
+  <canvas id="canvas"></canvas>
+
+  <div id="startScreen" class="start-overlay fixed inset-0 z-30 flex flex-col items-center justify-center p-6 text-center text-[#f7ebd9]">
+    <div class="floral-panel rounded-3xl p-8 max-w-sm w-full">
+      <h1 class="text-3xl font-bold mb-2 tracking-wide">AI Air Drawing</h1>
+      <p class="text-sm text-[#f4cdd4] mb-6">
+        ارفع السبابة للرسم في الهواء<br/>
+        ارفع السبابة والوسطى لإيقاف الرسم
+      </p>
+      <button id="startBtn" class="w-full py-3 px-6 rounded-full bg-[#b84b68] hover:bg-[#9e4259] text-[#f7ebd9] font-semibold text-lg shadow-lg border border-[#f7ebd9]/40 active:scale-95 transition">
+        Start Camera
+      </button>
+      <p id="statusText" class="text-xs text-[#f3d9a4] mt-4 hidden">جاري تحميل الكاميرا...</p>
+    </div>
+  </div>
+
+  <div id="controls" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-20 floral-panel rounded-full px-5 py-3 flex items-center gap-4 hidden">
+    <button class="color-btn active w-8 h-8 rounded-full" style="background:#f4cdd4" data-color="#f4cdd4" aria-label="Blush Pink"></button>
+    <button class="color-btn w-8 h-8 rounded-full" style="background:#b84b68" data-color="#b84b68" aria-label="Berry Rose"></button>
+    <button class="color-btn w-8 h-8 rounded-full" style="background:#f3d9a4" data-color="#f3d9a4" aria-label="Champagne Gold"></button>
+    <button class="color-btn w-8 h-8 rounded-full" style="background:#8ba382" data-color="#8ba382" aria-label="Sage Green"></button>
+    <div class="w-px h-6 bg-[#f7ebd9]/30 mx-1"></div>
+    <button id="clearBtn" class="px-4 py-1.5 rounded-full bg-[#9e4259]/80 hover:bg-[#9e4259] text-[#f7ebd9] text-sm font-medium border border-[#f7ebd9]/30 active:scale-95 transition">
+      Clear
+    </button>
+  </div>
+
+  <script>
+    const videoElement = document.getElementById('video');
+    const canvasElement = document.getElementById('canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const startScreen = document.getElementById('startScreen');
+    const startBtn = document.getElementById('startBtn');
+    const statusText = document.getElementById('statusText');
+    const controls = document.getElementById('controls');
+    const clearBtn = document.getElementById('clearBtn');
+    const colorBtns = document.querySelectorAll('.color-btn');
+
+    const drawCanvas = document.createElement('canvas');
+    const drawCtx = drawCanvas.getContext('2d');
+
+    let currentColor = '#f4cdd4';
+    let prevX = null;
+    let prevY = null;
+
+    const HAND_CONNECTIONS = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],
+      [0,17]
+    ];
+
+    function resizeCanvases() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (canvasElement.width !== w || canvasElement.height !== h) {
+        const temp = document.createElement('canvas');
+        temp.width = drawCanvas.width;
+        temp.height = drawCanvas.height;
+        if (drawCanvas.width > 0 && drawCanvas.height > 0) {
+          temp.getContext('2d').drawImage(drawCanvas, 0, 0);
+        }
+        canvasElement.width = w;
+        canvasElement.height = h;
+        drawCanvas.width = w;
+        drawCanvas.height = h;
+        if (temp.width > 0 && temp.height > 0) {
+          drawCtx.drawImage(temp, 0, 0, w, h);
+        }
+      }
+    }
+
+    window.addEventListener('resize', resizeCanvases);
+    resizeCanvases();
+
+    colorBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        colorBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentColor = btn.dataset.color;
+      });
+    });
+
+    clearBtn.addEventListener('click', () => {
+      drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+    });
+
+    function onResults(results) {
+      resizeCanvases();
+      const w = canvasElement.width;
+      const h = canvasElement.height;
+
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, w, h);
+      canvasCtx.drawImage(results.image, 0, 0, w, h);
+
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const landmarks = results.multiHandLandmarks[0];
+
+        canvasCtx.strokeStyle = 'rgba(247, 235, 217, 0.85)';
+        canvasCtx.lineWidth = 2.5;
+        for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
+          const s = landmarks[startIdx];
+          const e = landmarks[endIdx];
+          canvasCtx.beginPath();
+          canvasCtx.moveTo(s.x * w, s.y * h);
+          canvasCtx.lineTo(e.x * w, e.y * h);
+          canvasCtx.stroke();
+        }
+
+        for (const lm of landmarks) {
+          canvasCtx.beginPath();
+          canvasCtx.arc(lm.x * w, lm.y * h, 5, 0, 2 * Math.PI);
+          canvasCtx.fillStyle = '#9e4259';
+          canvasCtx.fill();
+          canvasCtx.lineWidth = 1.5;
+          canvasCtx.strokeStyle = '#f7ebd9';
+          canvasCtx.stroke();
+        }
+
+        const indexTip = landmarks[8];
+        const indexPip = landmarks[6];
+        const middleTip = landmarks[12];
+        const middlePip = landmarks[10];
+
+        const indexUp = indexTip.y < indexPip.y;
+        const middleUp = middleTip.y < middlePip.y;
+
+        const x = indexTip.x * w;
+        const y = indexTip.y * h;
+
+        if (indexUp && !middleUp) {
+          canvasCtx.beginPath();
+          canvasCtx.arc(x, y, 10, 0, 2 * Math.PI);
+          canvasCtx.fillStyle = currentColor;
+          canvasCtx.fill();
+
+          if (prevX !== null && prevY !== null) {
+            drawCtx.beginPath();
+            drawCtx.moveTo(prevX, prevY);
+            drawCtx.lineTo(x, y);
+            drawCtx.strokeStyle = currentColor;
+            drawCtx.lineWidth = 6;
+            drawCtx.lineCap = 'round';
+            drawCtx.lineJoin = 'round';
+            drawCtx.stroke();
+          }
+          prevX = x;
+          prevY = y;
+        } else {
+          prevX = null;
+          prevY = null;
+        }
+      } else {
+        prevX = null;
+        prevY = null;
+      }
+
+      canvasCtx.drawImage(drawCanvas, 0, 0, w, h);
+      canvasCtx.restore();
+    }
+
+    startBtn.addEventListener('click', () => {
+      startBtn.disabled = true;
+      statusText.classList.remove('hidden');
+
+      const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      });
+
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.7
+      });
+
+      hands.onResults(onResults);
+
+      const camera = new Camera(videoElement, {
+        onFrame: async () => {
+          await hands.send({ image: videoElement });
+        },
+        facingMode: 'user',
+        width: 1280,
+        height: 720
+      });
+
+      camera.start().then(() => {
+        startScreen.classList.add('hidden');
+        controls.classList.remove('hidden');
+      }).catch(err => {
+        statusText.textContent = 'تأكد من السماح بالوصول إلى الكاميرا.';
+        startBtn.disabled = false;
+        console.error(err);
+      });
+    });
+  </script>
+</body>
+</html>
